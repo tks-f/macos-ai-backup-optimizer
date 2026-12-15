@@ -67,6 +67,9 @@ assert_not_line() {
 }
 run preview
 [ ! -s "$MOCK_DB" ]
+printf '%s\n' "$HOME/.claude/projects/example/memory" >> "$MOCK_DB"
+run preview --full || { echo 'FAIL: project memory triggered a protection warning'; exit 1; }
+: > "$MOCK_DB"
 run apply
 assert_line "$HOME/Library/Caches"
 assert_not_line "$HOME/.codex/worktrees"

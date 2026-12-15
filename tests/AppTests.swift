@@ -1,0 +1,103 @@
+import Foundation
+
+@main
+struct AppTests {
+    static func main() throws {
+        let root = URL(fileURLWithPath: "/private/tmp")
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let missing = root.appendingPathComponent("old cache").path
+        let present = root.appendingPathComponent("new cache").path
+        try Data().write(to: URL(fileURLWithPath: present))
+        let alias = root.appendingPathComponent("alias")
+        let cloud = root.appendingPathComponent("Library/CloudStorage/GoogleDrive-example")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        let folders = Engine.cloudFolders(home: root.path)
+        precondition(folders == [cloud.path])
+        let cache = root.appendingPathComponent("Library/Developer/Xcode/DerivedData")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        let suggestions = Engine.suggestions(home: root.path)
+        precondition(suggestions[cloud.path] == .cloud)
+        precondition(suggestions[cache.path] == .build)
+        precondition(suggestions.count == 2)
+        precondition(Engine.allowedFolder(cloud.path, home: root.path, protected: []))
+        precondition(!Engine.allowedFolder(root.path, home: root.path, protected: []))
+        precondition(!Engine.allowedFolder(cloud.path, home: root.path, protected: [cloud.path + "/settings"]))
+        precondition(!Engine.allowedFolder(cloud.path, home: root.path, protected: [root.path + "/Library"]))
+        precondition(!Engine.allowedFolder(root.path + "/.codex/worktrees", home: root.path, protected: []))
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root)
+        precondition(inspect(missing) == .missing)
+        precondition(inspect(present) == .present)
+        precondition(inspect(alias.path + "/gone") == .unsafe)
+        precondition(inspect("/Volumes/Offline/example") == .unsafe)
+        precondition(inspect(root.path + "/../other") == .unsafe)
+        var fixed: Set<String> = [missing, present]
+        let scan = Snapshot(fixed: fixed, states: [missing: .missing, present: .present])
+        precondition(scan.cleanup(.detect, owned: [missing], home: root.path).isEmpty)
+        precondition(scan.cleanup(.automatic, owned: [], home: root.path).isEmpty)
+        precondition(scan.cleanup(.automatic, owned: fixed, home: root.path) == [missing])
+        let read = { fixed }
+        let remove: ([String], Bool) throws -> Void = { paths, adding in
+            precondition(!adding)
+            fixed.subtract(paths)
+        }
+        func attempt(_ paths: Set<String>, change: ([String], Bool) throws -> Void) throws {
+            try commit(paths, action: .prune, snapshot: scan, read: read, change: change)
+        }
+        do { try attempt([present], change: remove); fatalError() } catch {}
+        do { try attempt([missing], change: { _,_ in }); fatalError() } catch {}
+        try Data().write(to: URL(fileURLWithPath: missing))
+        do { try attempt([missing], change: remove); fatalError() } catch {}
+        try FileManager.default.removeItem(atPath: missing)
+        try attempt([missing], change: remove)
+        precondition(fixed == [present])
+        var ready = Snapshot(states: [present: .present], pending: [present])
+        fixed = []
+        let add: ([String], Bool) throws -> Void = { paths, adding in
+            precondition(adding)
+            fixed.formUnion(paths)
+        }
+        ready.warnings = [missing]
+        do {
+            try commit([present], action: .add, snapshot: ready, read: read, change: add)
+            fatalError("Protection warnings must block additions")
+        } catch {}
+        precondition(fixed.isEmpty)
+        ready.warnings = []
+        try commit([present], action: .add, snapshot: ready, read: read, change: add)
+        precondition(fixed == [present])
+        let other = root.appendingPathComponent("Local Folder")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let selected: Set<String> = [cloud.path, other.path]
+        var folderReport = Snapshot(states: [cloud.path: .present, other.path: .present], folders: selected)
+        folderReport.excluded = [cloud.path]
+        precondition(folderReport.availableFolders == [other.path])
+        do {
+            try commit(selected, action: .folder, snapshot: folderReport, read: read, change: add)
+            fatalError("Already excluded cloud folders must be skipped")
+        } catch {}
+        folderReport.excluded = []
+        try commit(selected, action: .folder, snapshot: folderReport, read: read, change: add)
+        precondition(fixed == selected.union([present]))
+        // Exercise quoting and the second path check without privileges or tmutil.
+        let mockScript = Engine.changeScript.replacingOccurrences(of: "/usr/bin/tmutil", with: "/bin/echo")
+        let mockAuth = Engine.authorizationScript.replacingOccurrences(of: " with administrator privileges", with: "")
+        precondition(!mockScript.contains("tmutil") && !mockAuth.contains("administrator privileges"))
+        let tricky = root.path + "/a 'quoted' $name; (test) 空白"
+        let arguments = ["-e", mockAuth, "--", mockScript, "optimizer", "removeexclusion", "missing"]
+        let output = try Engine.run("/usr/bin/osascript", arguments + [tricky])
+        precondition(String(decoding: output, as: UTF8.self) == "removeexclusion -p " + tricky + "\n")
+        do {
+            _ = try Engine.run("/usr/bin/osascript", arguments + [present])
+            fatalError("A recreated path must stop cleanup")
+        } catch {}
+        print("PASS: cleanup policy, symlinks, stale selection and verification")
+        if CommandLine.arguments.contains("--preview") {
+            let report = try Engine.scan(script: "timemachine-exclusions.sh", full: false)
+            print("Fixed", report.fixed.count, "missing fixed", report.stale.count,
+                  "candidates", report.candidates.count, "protected", report.protected.count,
+                  "warnings", report.warnings.count, "unsafe", report.unsafe.count)
+        }
+    }
+}

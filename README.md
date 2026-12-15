@@ -1,10 +1,25 @@
-# macos-ai-backup-optimizer
+# Time Machine Optimizer
 
 [日本語](README.ja.md)
 
-A Bash utility for managing selective macOS Time Machine exclusions for AI development tools. It checks existing exclusions in batches, avoids redundant registrations, and verifies known configuration and memory paths before and after applying changes.
+Review and optimize Time Machine backups on macOS. Inspect fixed exclusions, find paths that have disappeared, and choose which caches and logs to exclude while protecting known settings and AI memory.
 
-## Requirements
+## Mac app (v2 preview)
+
+Startup scans known locations for build products, package and app caches, diagnostic logs and cloud folders. **Exclude folders** prioritizes eligible suggestions, explains tradeoffs, and leaves selections empty.
+
+Both interfaces leave Claude Code project memory (`~/.claude/projects/*/memory`) out of protection checks and automatic exclusion candidates. Its existing backup policy applies.
+
+Build on macOS 14 or later with Xcode 16 or later using `/bin/bash build-app.sh`. Open `.build/Time Machine Optimizer.app` in Finder. The local build is ad hoc signed. The v1.0.0 release contains the CLI.
+
+- Open **Overview** to inspect counts and measure the disk usage of excluded candidates in the selected profile. This estimates current disk usage. Actual backup savings vary.
+- **Exclude folders** discovers local provider directories under `~/Library/CloudStorage`, including Google Drive, Dropbox and OneDrive. Add multiple home folders or select all eligible rows in the current filter. Check sync and review local-only data first. Exclusions apply to the entire subtree. The app cannot check sync completion. Known protected paths, tool homes and symlinks are blocked.
+- **Fixed exclusions** lists paths from Time Machine’s `SkipPaths` preference. **Cleanup** shows missing entries across that list, including entries outside the current profile. A missing candidate alone does not imply an existing exclusion.
+- Cleanup defaults to **Detect only**. Select **Review and remove** in Settings to choose missing entries and confirm their removal. **Automatic** persists across launches and removes missing fixed paths recorded through Developer tools under your home on subsequent scans. A manually recreated exclusion at the same path can match that record.
+- Unavailable volumes under `/Volumes`, symlinks and access errors are excluded from cleanup. Removing an exclusion may make future data at that location eligible for backup. No user files are deleted.
+- Changes may prompt for administrator authorization. After an interruption, review the refreshed list for partial changes. The app uses the bundled Bash inventory, reads effective status with `tmutil`, and verifies fixed-path changes. Real changes and backup restoration have not been tested with the app.
+
+## Command-line requirements
 
 - macOS with `/usr/bin/tmutil` and the system Bash (3.2 or newer).
 - Run as your normal user, not with `sudo bash`. Apply mode invokes `sudo` when necessary. Your terminal may need Full Disk Access.

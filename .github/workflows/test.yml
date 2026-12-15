@@ -18,3 +18,9 @@ jobs:
           /bin/bash -n tests/smoke.sh
       - name: Run mock smoke tests
         run: /bin/bash tests/smoke.sh
+      - name: Build and verify the Mac app
+        run: /bin/bash build-app.sh
+      - name: Test exclusion and cleanup decisions with mocks
+        run: |
+          xcrun swiftc App/Engine.swift App/Changes.swift tests/AppTests.swift -o .build/AppTests
+          .build/AppTests

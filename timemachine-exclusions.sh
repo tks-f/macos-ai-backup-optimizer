@@ -1,5 +1,5 @@
 #!/bin/bash
-# macos-ai-backup-optimizer | derived from timemachine-exclusions-v3.sh
+# Time Machine Optimizer | derived from timemachine-exclusions-v3.sh
 # Default: conservative. Use --full to opt into broader exclusions.
 shopt -s nullglob
 export LC_ALL=C
@@ -31,6 +31,10 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+# The bundled app reads only the profile inventory on stdout.
+if [ "$MODE" = preview ] && [ "${OPTIMIZER_INVENTORY:-}" = 1 ]; then
+  exec 3>&1 1>&2
+fi
 printf 'Profile: %s\n' "$PROFILE"
 SUPPORT="$HOME/Library/Application Support"
 TMUTIL="/usr/bin/tmutil"
@@ -100,7 +104,7 @@ if [ "$PROFILE" = full ]; then
   echo '[WARNING] Full profile: conversation history, local state, extensions and worktrees will not be backed up.'
   echo '[WARNING] Commit and push important changes and save untracked files separately.'
 
-  # Claude Code: preserve project memory and settings.
+  # Project memory is neither an automatic candidate nor a protection check.
   add_paths "$HOME/.claude" \
     shell-snapshots session-env sessions tasks todos history.jsonl \
     stats-cache.json paste-cache image-cache usage-data
@@ -243,7 +247,6 @@ protected_paths=(
   "$SUPPORT/Codex/Default/Preferences"
 )
 protected_paths+=(
-  "$HOME/.claude/projects/"*/memory
   "$HOME/.codex/"memories_*.sqlite*
   "$HOME/.codex/sqlite/"memories_*.sqlite*
 )
@@ -267,6 +270,14 @@ for app in Cursor Antigravity; do
     protected_paths+=("$SUPPORT/$app/$item")
   done
 done
+
+if [ "$MODE" = preview ] && [ "${OPTIMIZER_INVENTORY:-}" = 1 ]; then
+  [ "$scan_failed" -eq 0 ] || exit 1
+  printf 'root\0%s\0' "${protected_roots[@]}" >&3
+  printf 'protected\0%s\0' "${protected_paths[@]}" >&3
+  printf 'candidate\0%s\0' "${paths[@]}" >&3
+  exit 0
+fi
 
 # Query multiple paths per invocation to avoid thousands of processes.
 BATCH_SIZE=100
