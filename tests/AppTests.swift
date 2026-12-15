@@ -21,6 +21,18 @@ struct AppTests {
         precondition(suggestions[cloud.path] == .cloud)
         precondition(suggestions[cache.path] == .build)
         precondition(suggestions.count == 2)
+        for name in ["Desktop", "Documents", "Downloads", "Library/Mobile Documents/com~apple~CloudDocs"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let local = Engine.suggestions(home: root.path, isCloud: { _ in false })
+        precondition(local[root.path + "/Desktop"] == nil)
+        precondition(local[root.path + "/Documents"] == nil)
+        precondition(local[root.path + "/Downloads"] == .downloads)
+        let synced = Engine.suggestions(home: root.path, isCloud: { _ in true })
+        precondition(synced[root.path + "/Desktop"] == .iCloud)
+        precondition(synced[root.path + "/Documents"] == .iCloud)
+        precondition(synced[root.path + "/Library/Mobile Documents/com~apple~CloudDocs"] == .iCloud)
+        precondition(synced[root.path + "/Library/Mobile Documents"] == nil)
         precondition(Engine.allowedFolder(cloud.path, home: root.path, protected: []))
         precondition(!Engine.allowedFolder(root.path, home: root.path, protected: []))
         precondition(!Engine.allowedFolder(cloud.path, home: root.path, protected: [cloud.path + "/settings"]))

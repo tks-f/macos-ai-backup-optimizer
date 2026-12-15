@@ -14,6 +14,7 @@ enum Page: Int, CaseIterable, Identifiable {
 }
 
 func tool(_ path: String) -> String {
+    if path == Engine.home + "/Library/Mobile Documents/com~apple~CloudDocs" { return "iCloud Drive" }
     if path.contains("/Library/CloudStorage/") {
         let account = path.components(separatedBy: "/CloudStorage/").last ?? ""
         for name in ["GoogleDrive", "OneDrive", "Dropbox", "Box"] where account.hasPrefix(name) {

@@ -1,13 +1,13 @@
 import Foundation
 import Darwin
 
-enum State { case present, missing, unsafe }
-enum Suggestion { case build, package, cache, cloud, logs }
+enum PathState { case present, missing, unsafe }
+enum Suggestion { case build, package, cache, cloud, iCloud, downloads, logs }
 enum Cleanup: String, CaseIterable { case detect, confirm, automatic }
 enum Action { case add, folder, remove, prune }
 enum Failure: Error { case changed, unavailable, denied, verification, command(String, Int32), invalid(Int) }
 
-func inspect(_ path: String) -> State {
+func inspect(_ path: String) -> PathState {
     guard path.hasPrefix("/"), !path.hasPrefix("/Volumes/"),
           !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
     else { return .unsafe }
@@ -27,7 +27,7 @@ func inspect(_ path: String) -> State {
 
 struct Snapshot {
     var fixed: Set<String> = []
-    var states: [String: State] = [:]
+    var states: [String: PathState] = [:]
     var candidates: Set<String> = []
     var folders: Set<String> = []
     var suggestions: [String: Suggestion] = [:]
@@ -64,7 +64,7 @@ func commit(_ selected: Set<String>, action: Action, snapshot: Snapshot,
     case .remove, .prune:
         guard selected.isSubset(of: before.intersection(snapshot.fixed)) else { throw Failure.changed }
     }
-    let required: State = action == .prune ? .missing : .present
+    let required: PathState = action == .prune ? .missing : .present
     guard selected.allSatisfy({ snapshot.states[$0] == required && inspect($0) == required })
     else { throw Failure.changed }
     try change(selected.sorted(), adding)
@@ -140,9 +140,21 @@ enum Engine {
             .filter { inspect($0) == .present && isDirectory($0) })
     }
 
-    static func suggestions(home: String) -> [String: Suggestion] {
+    static func isICloudItem(_ path: String) -> Bool {
+        let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isUbiquitousItemKey])
+        return values?.isUbiquitousItem == true
+    }
+
+    static func suggestions(home: String, isCloud: (String) -> Bool = isICloudItem) -> [String: Suggestion] {
         var result = Dictionary(uniqueKeysWithValues: cloudFolders(home: home).map { ($0, Suggestion.cloud) })
+        for name in ["Library/Mobile Documents/com~apple~CloudDocs", "Desktop", "Documents"] {
+            let path = home + "/" + name
+            if inspect(path) == .present && isDirectory(path) && isCloud(path) {
+                result[path] = .iCloud
+            }
+        }
         let rules: [(Suggestion, [String])] = [
+            (.downloads, ["Downloads"]),
             (.build, ["Library/Developer/Xcode/DerivedData", "Library/Developer/CoreSimulator/Caches",
                       ".gradle/caches", ".cache/go-build"]),
             (.package, [".npm/_cacache", ".cache/pip", ".cache/uv", ".cargo/registry/cache",
@@ -168,7 +180,8 @@ enum Engine {
         let reserved = ["/.claude/", "/.codex/", "/.cursor/", "/.gemini/", "/.grok/",
                         "/.agents/", "/.git/", "/worktrees/", "/.worktrees/"]
         guard !reserved.contains(where: { relative.contains($0) }),
-              relative != "/library/cloudstorage/", relative != "/library/",
+              relative != "/library/cloudstorage/", relative != "/library/mobile documents/",
+              relative != "/library/",
               relative != "/library/application support/" else { return false }
         return !protected.contains { item in
             let key = item.lowercased()

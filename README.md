@@ -6,6 +6,8 @@ Review and optimize Time Machine backups on macOS. Inspect fixed exclusions, fin
 
 ## Mac app (v2 preview)
 
+Review Downloads for irreplaceable files before excluding it. The app suggests iCloud Drive, Desktop and Documents when macOS reports them as iCloud items. Consider whether you need backup copies after synchronized deletions or edits.
+
 Startup scans known locations for build products, package and app caches, diagnostic logs and cloud folders. **Exclude folders** prioritizes eligible suggestions, explains tradeoffs, and leaves selections empty.
 
 Both interfaces leave Claude Code project memory (`~/.claude/projects/*/memory`) out of protection checks and automatic exclusion candidates. Its existing backup policy applies.
