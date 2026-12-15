@@ -6,7 +6,7 @@
 - Suggest known build, package, app cache and log directories during scans.
 - Skip Claude Code project memory in protection checks while leaving its backup policy in place.
 - Discover cloud provider directories and review multiple local folders for exclusion together.
-- Add a bilingual SwiftUI app for reviewing candidates, fixed exclusions and protection warnings. Cleanup defaults to detection only.
+- Add a bilingual SwiftUI app for reviewing candidates, fixed exclusions and protection warnings. Cleanup requires confirmation by default.
 - Keep the CLI and share its profile inventory with the app.
 
 ## 1.0.0 (2026-12-11)

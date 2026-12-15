@@ -46,7 +46,11 @@ struct AppTests {
         precondition(inspect(root.path + "/../other") == .unsafe)
         var fixed: Set<String> = [missing, present]
         let scan = Snapshot(fixed: fixed, states: [missing: .missing, present: .present])
-        precondition(scan.cleanup(.detect, owned: [missing], home: root.path).isEmpty)
+        precondition(Cleanup.allCases == [.confirm, .automatic])
+        precondition(Cleanup(saved: "detect") == .confirm)
+        precondition(Cleanup(saved: nil) == .confirm)
+        precondition(Cleanup(saved: "automatic") == .automatic)
+        precondition(scan.cleanup(.confirm, owned: [missing], home: root.path).isEmpty)
         precondition(scan.cleanup(.automatic, owned: [], home: root.path).isEmpty)
         precondition(scan.cleanup(.automatic, owned: fixed, home: root.path) == [missing])
         let read = { fixed }

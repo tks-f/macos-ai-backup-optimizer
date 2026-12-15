@@ -50,7 +50,7 @@ final class Model: ObservableObject {
         ?? (Locale.preferredLanguages.first?.hasPrefix("ja") == true) {
         didSet { UserDefaults.standard.set(ja, forKey: "useJapanese") }
     }
-    @Published var mode = Cleanup(rawValue: UserDefaults.standard.string(forKey: "cleanup") ?? "") ?? .detect {
+    @Published var mode = Cleanup(saved: UserDefaults.standard.string(forKey: "cleanup")) {
         didSet {
             UserDefaults.standard.set(mode.rawValue, forKey: "cleanup")
             selection = []

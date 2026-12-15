@@ -3,7 +3,13 @@ import Darwin
 
 enum PathState { case present, missing, unsafe }
 enum Suggestion { case build, package, cache, cloud, iCloud, downloads, logs }
-enum Cleanup: String, CaseIterable { case detect, confirm, automatic }
+enum Cleanup: String, CaseIterable {
+    case confirm, automatic
+
+    init(saved: String?) {
+        self = saved.flatMap(Self.init(rawValue:)) ?? .confirm
+    }
+}
 enum Action { case add, folder, remove, prune }
 enum Failure: Error { case changed, unavailable, denied, verification, command(String, Int32), invalid(Int) }
 

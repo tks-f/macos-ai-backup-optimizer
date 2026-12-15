@@ -103,15 +103,14 @@ struct WindowContent: View {
                     Text(t("標準", "Standard")).tag(false)
                     Text(t("フル", "Full")).tag(true)
                 }.onChange(of: model.full) { _,_ in model.scan() }
-                Text(t("起動時は標準に戻ります。フルを選ぶ前に未コミットの作業を保存してください。",
-                       "Starts in Standard. Save uncommitted work before using Full."))
+                Text(t("標準は主にキャッシュとログを候補にします。フルでは会話履歴、状態管理DB、作業ツリー、Cursor拡張機能なども候補に加えます。起動時は標準に戻ります。",
+                       "Standard focuses on caches and logs. Full also suggests conversations, state databases, worktrees and Cursor extensions. The app starts in Standard."))
                     .foregroundStyle(.secondary)
             }
             Section(t("存在しないパスの整理", "Cleanup of missing paths")) {
                 Picker(t("動作", "Mode"), selection: Binding(get: { model.mode }, set: { value in
                     if value == .automatic { autoPrompt = true } else { model.mode = value }
                 })) {
-                    Text(t("検出のみ", "Detect only")).tag(Cleanup.detect)
                     Text(t("確認して解除", "Review and remove")).tag(Cleanup.confirm)
                     Text(t("自動解除", "Automatic")).tag(Cleanup.automatic)
                 }
