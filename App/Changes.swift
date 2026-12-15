@@ -42,8 +42,7 @@ extension Engine {
             let args = ["-e", authorizationScript, "--", changeScript, "optimizer",
                         adding ? "addexclusion" : "removeexclusion",
                         action == .prune ? "missing" : "present"] + selected
-            do { _ = try run("/usr/bin/osascript", args) }
-            catch { throw Failure.denied }
+            _ = try run("/usr/bin/osascript", args)
         }
         if adding {
             guard try excluded(paths) == paths, try excluded(protected).isEmpty

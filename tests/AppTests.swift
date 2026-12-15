@@ -21,6 +21,25 @@ struct AppTests {
         precondition(suggestions[cloud.path] == .cloud)
         precondition(suggestions[cache.path] == .build)
         precondition(suggestions.count == 2)
+        let apps = [
+            "Library/Caches/Google/Chrome": "Google Chrome",
+            "Library/Caches/com.apple.Safari": "Safari",
+            "Library/Application Support/Slack/Code Cache": "Slack",
+            "Library/Application Support/discord/GPUCache": "Discord",
+            "Library/Application Support/Notion/Cache": "Notion",
+            "Library/Caches/us.zoom.xos": "Zoom"
+        ]
+        for name in Array(apps.keys) + ["Library/Application Support/Slack/Local Storage"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let detected = Engine.suggestions(home: root.path)
+        for (relative, app) in apps {
+            let path = root.path + "/" + relative
+            precondition(detected[path] == .cache)
+            precondition(Engine.toolName(path, home: root.path) == app)
+        }
+        precondition(detected[root.path + "/Library/Application Support/Slack/Local Storage"] == nil)
+        precondition(Engine.toolName(cloud.path, home: root.path) == "Google Drive")
         for name in ["Desktop", "Documents", "Downloads", "Library/Mobile Documents/com~apple~CloudDocs"] {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
         }
@@ -68,6 +87,16 @@ struct AppTests {
         try FileManager.default.removeItem(atPath: missing)
         try attempt([missing], change: remove)
         precondition(fixed == [present])
+        var reads = 0
+        var writes = 0
+        try commit([present], action: .remove, snapshot: scan, read: {
+            reads += 1
+            return reads <= 2 ? [present] : []
+        }, change: { _, adding in
+            precondition(!adding)
+            writes += 1
+        })
+        precondition(writes == 1 && reads == 3)
         var ready = Snapshot(states: [present: .present], pending: [present])
         fixed = []
         let add: ([String], Bool) throws -> Void = { paths, adding in

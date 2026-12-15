@@ -13,24 +13,6 @@ enum Page: Int, CaseIterable, Identifiable {
     }
 }
 
-func tool(_ path: String) -> String {
-    if path == Engine.home + "/Library/Mobile Documents/com~apple~CloudDocs" { return "iCloud Drive" }
-    if path.contains("/Library/CloudStorage/") {
-        let account = path.components(separatedBy: "/CloudStorage/").last ?? ""
-        for name in ["GoogleDrive", "OneDrive", "Dropbox", "Box"] where account.hasPrefix(name) {
-            return name == "GoogleDrive" ? "Google Drive" : name
-        }
-        return "Cloud"
-    }
-    let lower = path.lowercased()
-    for name in ["Antigravity", "Claude", "Codex", "Cursor", "Gemini", "Grok", "pnpm"] {
-        if lower.contains("/." + name.lowercased() + "/") ||
-            lower.contains("/" + name.lowercased() + "/") ||
-            lower.hasSuffix("/." + name.lowercased()) { return name }
-    }
-    return "macOS"
-}
-
 @MainActor
 final class Model: ObservableObject {
     @Published var page = Page.overview {
@@ -86,14 +68,14 @@ final class Model: ObservableObject {
         scan(allowAuto: false)
     }
 
-    func scan(allowAuto: Bool = true) {
+    func scan(allowAuto: Bool = true, message: String = "") {
         guard !busy, let script = Bundle.main.path(forResource: "timemachine-exclusions", ofType: "sh")
         else { notice = t("スキャンを開始できません。", "Cannot start scan."); return }
         busy = true
         selection = []
         size = nil
         report = nil
-        notice = ""
+        notice = message
         let profile = full
         let folders = custom
         Task {
@@ -108,7 +90,7 @@ final class Model: ObservableObject {
                 if allowAuto && !cleanup.isEmpty { change(cleanup, action: .prune) }
             } catch {
                 busy = false
-                notice = t("読み取りに失敗しました。フルディスクアクセスとTime Machineの設定を確認してください。",
+                notice = (message.isEmpty ? "" : message + "\n") + t("読み取りに失敗しました。フルディスクアクセスとTime Machineの設定を確認してください。",
                            "Scan failed. Check Full Disk Access and Time Machine settings.")
             }
         }
@@ -132,14 +114,34 @@ final class Model: ObservableObject {
                     if action == .add { owned.formUnion(batch) }
                     else { owned.subtract(batch) }
                 }
+                var message = t("\(completed.count) 件の変更を確認しました。", "Verified \(completed.count) changes.")
+                if action == .remove {
+                    let removed = completed
+                    let remaining = await Task.detached { try? Engine.excluded(removed) }.value
+                    message = t("固定パスの除外を \(removed.count) 件解除しました。", "Removed \(removed.count) fixed exclusions.")
+                    if let remaining, !remaining.isEmpty {
+                        message += t(" 親フォルダなどの別の設定で除外中の項目があります。", " Other exclusions still apply.")
+                        message += "\n" + remaining.sorted().joined(separator: "\n")
+                    } else if remaining == nil {
+                        message += t(" 解除後のバックアップ対象状態を確認できませんでした。", " Effective status could not be verified.")
+                    }
+                }
                 busy = false
-                scan(allowAuto: false)
-                notice = t("\(completed.count) 件の変更を確認しました。", "Verified \(completed.count) changes.")
+                scan(allowAuto: false, message: message)
             } catch {
+                let reason: String
+                switch error {
+                case Failure.authorization(let detail):
+                    reason = t("管理者認証またはコマンドの実行に失敗しました。", "Authorization or command failed.") + "\n" + detail
+                case Failure.verification:
+                    reason = t("設定の反映を確認できませんでした。再スキャン結果を確認してください。", "Could not verify the change. Review the rescan.")
+                case Failure.changed:
+                    reason = t("選択後に状態が変わりました。再選択してください。", "The selection changed. Review and select again.")
+                default:
+                    reason = t("状態の確認に失敗しました。アクセス権を確認してください。", "Could not check status. Check access permissions.")
+                }
                 busy = false
-                scan(allowAuto: false)
-                notice = t("変更を中断しました。認証、アクセス権、再スキャン結果を確認してください。",
-                           "Changes stopped. Check authorization, permissions and the refreshed list.")
+                scan(allowAuto: false, message: reason)
             }
         }
     }

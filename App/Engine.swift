@@ -11,7 +11,7 @@ enum Cleanup: String, CaseIterable {
     }
 }
 enum Action { case add, folder, remove, prune }
-enum Failure: Error { case changed, unavailable, denied, verification, command(String, Int32), invalid(Int) }
+enum Failure: Error { case changed, unavailable, authorization(String), verification, command(String, Int32), invalid(Int) }
 
 func inspect(_ path: String) -> PathState {
     guard path.hasPrefix("/"), !path.hasPrefix("/Volumes/"),
@@ -38,6 +38,11 @@ struct Snapshot {
     var folders: Set<String> = []
     var suggestions: [String: Suggestion] = [:]
     var blockedFolders: Set<String> = []
+    func groupName(_ path: String) -> String {
+        if suggestions[path] == .iCloud { return "iCloud Drive" }
+        return Engine.toolName(path, home: Engine.home)
+    }
+
     var availableFolders: Set<String> {
         folders.subtracting(blockedFolders).subtracting(excluded).subtracting(fixed)
     }
@@ -74,9 +79,13 @@ func commit(_ selected: Set<String>, action: Action, snapshot: Snapshot,
     guard selected.allSatisfy({ snapshot.states[$0] == required && inspect($0) == required })
     else { throw Failure.changed }
     try change(selected.sorted(), adding)
-    let after = try read()
-    guard adding ? selected.isSubset(of: after) : selected.isDisjoint(with: after)
-    else { throw Failure.verification }
+    // Preferences can lag behind tmutil. Retry only the read.
+    for delay in [0.0, 0.2, 0.5, 1.0] {
+        if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+        let after = try read()
+        if adding ? selected.isSubset(of: after) : selected.isDisjoint(with: after) { return }
+    }
+    throw Failure.verification
 }
 
 enum Engine {
@@ -91,11 +100,19 @@ enum Engine {
         process.environment = env
         let pipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
+        let authorizing = binary == "/usr/bin/osascript"
+        if authorizing { process.standardError = pipe }
+        else { process.standardError = FileHandle.nullDevice }
         try process.run()
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw Failure.command(binary, process.terminationStatus) }
+        if process.terminationStatus != 0 {
+            if authorizing {
+                let detail = String(decoding: data.prefix(1200), as: UTF8.self)
+                throw Failure.authorization(detail.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            throw Failure.command(binary, process.terminationStatus)
+        }
         return data
     }
 
@@ -151,6 +168,66 @@ enum Engine {
         return values?.isUbiquitousItem == true
     }
 
+    // Only dedicated cache locations are eligible. Keep profiles and application
+    // support directories themselves out of the suggestion list.
+    static let appCaches: [String: String] = {
+        let caches = [
+            "Google/Chrome": "Google Chrome", "Firefox": "Firefox",
+            "com.apple.Safari": "Safari", "Microsoft Edge": "Microsoft Edge",
+            "BraveSoftware/Brave-Browser": "Brave", "company.thebrowser.Browser": "Arc",
+            "com.spotify.client": "Spotify", "com.apple.Music": "Apple Music",
+            "com.apple.TV": "Apple TV", "us.zoom.xos": "Zoom",
+            "com.microsoft.teams2": "Microsoft Teams", "com.tinyspeck.slackmacgap": "Slack"
+        ]
+        var entries = Dictionary(uniqueKeysWithValues: caches.map { ("Library/Caches/" + $0.key, $0.value) })
+        let apps = [
+            "Slack": "Slack", "discord": "Discord", "Notion": "Notion",
+            "Canva": "Canva", "obsidian": "Obsidian", "Figma": "Figma",
+            "Microsoft Teams": "Microsoft Teams", "Signal": "Signal", "WhatsApp": "WhatsApp"
+        ]
+        for (directory, name) in apps {
+            for cache in ["Cache", "Code Cache", "GPUCache"] {
+                entries["Library/Application Support/" + directory + "/" + cache] = name
+            }
+        }
+        return entries
+    }()
+
+    static func toolName(_ path: String, home: String) -> String {
+        let relative = String(path.dropFirst(home.count + 1))
+        if path.hasPrefix(home + "/") {
+            if let name = appCaches[relative] { return name }
+            switch relative {
+            case "Library/Mobile Documents/com~apple~CloudDocs": return "iCloud Drive"
+            case "Library/Developer/Xcode/DerivedData", "Library/Developer/CoreSimulator/Caches": return "Xcode"
+            case "Library/Application Support/Code/CachedData": return "Visual Studio Code"
+            case ".gradle/caches": return "Gradle"
+            case ".cache/go-build", "go/pkg/mod/cache/download": return "Go"
+            case ".npm/_cacache": return "npm"
+            case ".cache/pip": return "pip"
+            case ".cache/uv": return "uv"
+            case ".cargo/registry/cache": return "Cargo"
+            default: break
+            }
+            if relative.hasPrefix("Library/CloudStorage/") {
+                let account = relative.dropFirst("Library/CloudStorage/".count)
+                for name in ["GoogleDrive", "OneDrive", "Dropbox", "Box", "SynologyDrive"] where account.hasPrefix(name) {
+                    if name == "GoogleDrive" { return "Google Drive" }
+                    if name == "SynologyDrive" { return "Synology Drive" }
+                    return name
+                }
+                return "Cloud"
+            }
+        }
+        let lower = path.lowercased()
+        for name in ["Antigravity", "Claude", "Codex", "Cursor", "Gemini", "Grok", "pnpm"] {
+            if lower.contains("/." + name.lowercased() + "/") ||
+                lower.contains("/" + name.lowercased() + "/") ||
+                lower.hasSuffix("/." + name.lowercased()) { return name }
+        }
+        return "macOS"
+    }
+
     static func suggestions(home: String, isCloud: (String) -> Bool = isICloudItem) -> [String: Suggestion] {
         var result = Dictionary(uniqueKeysWithValues: cloudFolders(home: home).map { ($0, Suggestion.cloud) })
         for name in ["Library/Mobile Documents/com~apple~CloudDocs", "Desktop", "Documents"] {
@@ -165,9 +242,7 @@ enum Engine {
                       ".gradle/caches", ".cache/go-build"]),
             (.package, [".npm/_cacache", ".cache/pip", ".cache/uv", ".cargo/registry/cache",
                         "go/pkg/mod/cache/download", "Library/pnpm/store"]),
-            (.cache, ["Library/Caches", "Library/Application Support/Code/CachedData",
-                      "Library/Application Support/Slack/Cache", "Library/Application Support/discord/Cache",
-                      "Library/Application Support/Notion/Cache"]),
+            (.cache, ["Library/Caches", "Library/Application Support/Code/CachedData"] + appCaches.keys),
             (.logs, ["Library/Logs"])
         ]
         for (reason, entries) in rules {

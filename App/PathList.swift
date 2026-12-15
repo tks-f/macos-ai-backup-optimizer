@@ -28,7 +28,8 @@ struct PathList: View {
 
     func status(_ path: String) -> String {
         if model.page == .folders {
-            if report.excluded.contains(path) || report.fixed.contains(path) { return t("除外済み", "Excluded") }
+            if report.fixed.contains(path) { return t("固定パス除外", "Fixed exclusion") }
+            if report.excluded.contains(path) { return t("他の設定で除外", "Excluded by another rule") }
             if report.blockedFolders.contains(path) { return t("要確認", "Unavailable") }
             if report.availableFolders.contains(path) { return t("新規候補", "Pending") }
             return t("除外済み", "Excluded")
@@ -38,7 +39,8 @@ struct PathList: View {
         if report.warnings.contains(path) { return t("保護警告", "Warning") }
         if model.page == .protection { return t("対象内", "Included") }
         if report.pending.contains(path) { return t("新規候補", "Pending") }
-        return t("除外済み", "Excluded")
+        return report.fixed.contains(path) ? t("固定パス除外", "Fixed exclusion")
+            : t("他の設定で除外", "Excluded by another rule")
     }
 
     func reason(_ path: String) -> String {
@@ -56,13 +58,14 @@ struct PathList: View {
 
     var body: some View {
         let all = paths
+        let available = report.availableFolders
         let visible = all.filter { path in
-            (model.filter.isEmpty || tool(path) == model.filter) &&
+            (model.filter.isEmpty || report.groupName(path) == model.filter) &&
             (model.query.isEmpty || path.localizedCaseInsensitiveContains(model.query))
         }.sorted {
             if model.page == .folders {
-                let a = report.availableFolders.contains($0)
-                let b = report.availableFolders.contains($1)
+                let a = available.contains($0)
+                let b = available.contains($1)
                 if a != b { return a }
             }
             let rankA = report.warnings.contains($0) || report.unsafe.contains($0)
@@ -90,7 +93,7 @@ struct PathList: View {
                 TextField(t("パスを検索", "Filter paths"), text: $model.query).textFieldStyle(.roundedBorder)
                 Picker("", selection: $model.filter) {
                     Text(t("すべて", "All tools")).tag("")
-                    ForEach(Set(all.map(tool)).sorted(), id: \.self) { Text($0).tag($0) }
+                    ForEach(Set(all.map(report.groupName)).sorted(), id: \.self) { Text($0).tag($0) }
                 }.labelsHidden().frame(width: 160)
                 Text("\(visible.count) / \(all.count)").monospacedDigit().foregroundStyle(.secondary)
             }

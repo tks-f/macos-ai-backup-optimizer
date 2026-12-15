@@ -6,6 +6,8 @@ Review and optimize Time Machine backups on macOS. Inspect fixed exclusions, fin
 
 ## Mac app (v2 preview)
 
+Open an app in Overview to review detected browser, messaging or media caches and sync folders. Removing a fixed exclusion affects only that path's registration. If an inherited or system exclusion still applies, the folder list shows “Excluded by another rule”.
+
 Review Downloads for irreplaceable files before excluding it. The app suggests iCloud Drive, Desktop and Documents when macOS reports them as iCloud items. Consider whether you need backup copies after synchronized deletions or edits.
 
 Startup scans known locations for build products, package and app caches, diagnostic logs and cloud folders. **Exclude folders** prioritizes eligible suggestions, explains tradeoffs, and leaves selections empty.

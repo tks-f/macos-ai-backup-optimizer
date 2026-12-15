@@ -35,7 +35,12 @@ struct WindowContent: View {
         } detail: {
             VStack(alignment: .leading, spacing: 0) {
                 if !model.notice.isEmpty {
-                    Text(model.notice).foregroundStyle(.secondary).padding().textSelection(.enabled)
+                    ViewThatFits(in: .vertical) {
+                        Text(model.notice).fixedSize(horizontal: false, vertical: true)
+                        ScrollView { Text(model.notice).frame(maxWidth: .infinity, alignment: .leading) }
+                    }
+                    .frame(maxHeight: 110, alignment: .topLeading)
+                    .foregroundStyle(.secondary).padding().textSelection(.enabled)
                 }
                 if model.full {
                     Label(t("フルでは会話履歴、作業ツリー、状態DBも候補になります。",
@@ -166,22 +171,52 @@ struct WindowContent: View {
                     else { Button(t("計測", "Measure")) { model.measure() } }
                 }
                 Divider()
-                Text(t("ツール別の新規候補", "New candidates by tool")).font(.headline)
-                let groups = Dictionary(grouping: report.candidates, by: tool)
-                ForEach(groups.keys.sorted(), id: \.self) { name in
-                    Button {
-                        model.page = .candidates
-                        model.filter = name
-                    } label: {
-                        HStack {
-                            Text(name)
-                            Spacer()
-                            Text("\(report.pending.intersection(groups[name] ?? []).count)").monospacedDigit()
-                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                        }.contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                Text(t("アプリ・ツール別の新規候補", "New candidates by app and tool")).font(.headline)
+                let folders = Set(report.suggestions.keys).subtracting(report.candidates)
+                let apps = folders.filter { path in
+                    report.suggestions[path] != .build && report.suggestions[path] != .package &&
+                        report.groupName(path) != "Visual Studio Code"
                 }
+                candidateRows(t("一般アプリ・同期フォルダ", "Apps and synced folders"),
+                              paths: apps, pending: report.availableFolders, page: .folders, report: report)
+                candidateRows(t("ビルド・パッケージ", "Builds and packages"),
+                              paths: folders.subtracting(apps), pending: report.availableFolders, page: .folders, report: report)
+                candidateRows(t("開発ツール・システム", "Developer tools and system"),
+                              paths: report.candidates, pending: report.pending, page: .candidates, report: report)
             }.padding(26)
+        }
+    }
+
+    @ViewBuilder
+    private func candidateRows(_ title: String, paths: Set<String>, pending: Set<String>,
+                               page: Page, report: Snapshot) -> some View {
+        let groups = Dictionary(grouping: paths, by: report.groupName)
+        let counts = groups.mapValues { pending.intersection($0).count }
+        let names = counts.keys.sorted {
+            let a = counts[$0, default: 0]
+            let b = counts[$1, default: 0]
+            return a == b ? $0 < $1 : a > b
+        }
+        if !names.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title).font(.subheadline.bold()).foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 20)], spacing: 4) {
+                    ForEach(names, id: \.self) { name in
+                        Button {
+                            model.page = page
+                            model.filter = name
+                        } label: {
+                            HStack {
+                                Text(name)
+                                Spacer()
+                                Text("\(counts[name, default: 0])").monospacedDigit()
+                                    .foregroundStyle(counts[name] == 0 ? Color.secondary : Color.accentColor)
+                                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                            }.padding(.vertical, 6).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
         }
     }
 
