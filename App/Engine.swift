@@ -11,7 +11,7 @@ enum Cleanup: String, CaseIterable {
     }
 }
 enum Action { case add, folder, remove, prune }
-enum Failure: Error { case changed, unavailable, authorization(String), verification, command(String, Int32), invalid(Int) }
+enum Failure: Error { case changed, unavailable, timedOut, authorization(String), verification, command(String, Int32), invalid(Int) }
 
 func inspect(_ path: String) -> PathState {
     guard path.hasPrefix("/"), !path.hasPrefix("/Volumes/"),
@@ -91,7 +91,8 @@ func commit(_ selected: Set<String>, action: Action, snapshot: Snapshot,
 enum Engine {
     static let home = FileManager.default.homeDirectoryForCurrentUser.path
 
-    static func run(_ binary: String, _ args: [String], inventory: Bool = false) throws -> Data {
+    static func run(_ binary: String, _ args: [String], inventory: Bool = false,
+                    timeout: TimeInterval? = nil) throws -> Data {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: binary)
         process.arguments = args
@@ -104,8 +105,17 @@ enum Engine {
         if authorizing { process.standardError = pipe }
         else { process.standardError = FileHandle.nullDevice }
         try process.run()
+        let deadline = timeout.map { DispatchTime.now() + $0 }
+        let timer = DispatchWorkItem {
+            if process.isRunning { process.terminate() }
+        }
+        if let deadline { DispatchQueue.global().asyncAfter(deadline: deadline, execute: timer) }
+        defer { timer.cancel() }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        if let deadline, DispatchTime.now() >= deadline, process.terminationReason == .uncaughtSignal {
+            throw Failure.timedOut
+        }
         if process.terminationStatus != 0 {
             if authorizing {
                 let detail = String(decoding: data.prefix(1200), as: UTF8.self)
@@ -131,7 +141,7 @@ enum Engine {
         for start in stride(from: 0, to: ordered.count, by: 100) {
             try Task.checkCancellation()
             let batch = Array(ordered.dropFirst(start).prefix(100))
-            let data = try run("/usr/bin/tmutil", ["isexcluded"] + batch)
+            let data = try run("/usr/bin/tmutil", ["isexcluded"] + batch, timeout: batch.count == 1 ? 5 : 30)
             guard let output = String(data: data, encoding: .utf8) else { throw Failure.invalid(#line) }
             let lines = output.split(separator: "\n")
             guard lines.count == batch.count else { throw Failure.invalid(#line) }

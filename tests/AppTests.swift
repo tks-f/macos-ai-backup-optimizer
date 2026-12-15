@@ -3,6 +3,10 @@ import Foundation
 @main
 struct AppTests {
     static func main() throws {
+        do {
+            _ = try Engine.run("/bin/sleep", ["1"], timeout: 0.1)
+            fatalError("A stalled query must time out")
+        } catch Failure.timedOut {}
         let root = URL(fileURLWithPath: "/private/tmp")
             .appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
