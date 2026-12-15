@@ -58,17 +58,10 @@ struct WindowContent: View {
             .navigationTitle(model.page.title(model.ja))
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button { model.scan() } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .opacity(model.busy ? 0 : 1)
-                            .frame(width: 20, height: 20)
-                            .overlay {
-                                if model.busy {
-                                    ProgressView().controlSize(.small)
-                                }
-                            }
+                    Button(t("再スキャン", "Refresh"), systemImage: "arrow.clockwise") {
+                        model.scan()
                     }
-                    .accessibilityLabel(model.busy ? t("処理中", "Working") : t("再スキャン", "Refresh"))
+                    .labelStyle(.iconOnly)
                     .help(t("再スキャン", "Refresh"))
                     .keyboardShortcut("r")
                     .disabled(model.busy || model.measuring)
