@@ -35,6 +35,12 @@ Build on Apple Silicon with macOS 27.2.1 or later (tested with Swift 6.4.4) usin
 - Unavailable volumes under `/Volumes`, symlinks and access errors are excluded from cleanup. Removing an exclusion may make future data at that location eligible for backup. No user files are deleted.
 - Changes may prompt for administrator authorization. After an interruption, review the refreshed list for partial changes. The app uses the bundled Bash inventory, reads effective status with `tmutil`, and verifies fixed-path changes. Build 2 added and removed a disposable folder on a Mac. The original fixed list was verified afterward. A license file was recovered separately using Finder from a local Time Machine snapshot and compared byte for byte. Build 3 passed a post-reboot registration and removal test. Build 5 registered an empty test folder and restored the original fixed exclusions using Undo. Separately, Finder restored a public license file from an existing NAS backup to a new folder. Its contents and SHA-256 matched the local file. This verifies single-file recovery from that backup only.
 
+### Backup diagnostics (build 8, in development)
+
+Choose **Run diagnostics** to refresh. During preparation, **Interrupted backup cleanup** shows completed and remaining items, the percentage by count and the last recorded completion. Counts match the current inventory to logged completions on the active destination. Missing events can undercount progress. No percentage is shown when the inventory is unavailable. This is separate from overall backup progress and does not predict time remaining.
+
+The read-only query covers three hours or the current preparation period, whichever is longer. No background monitoring, deletion or raw log storage is involved.
+
 ### Recommendations, disk usage and history (build 5)
 
 - Select recommended targets in the filtered list to review regenerable caches and build products. Review optional cloud folders and logs individually. Use caution with Downloads and custom folders.

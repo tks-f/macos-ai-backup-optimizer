@@ -498,8 +498,50 @@ struct AppTests {
         let events = BackupDiagnostics.parse(lines)
         precondition(events.map(\.finding) == [.cancelled,.timeout,.smallRate("1.76 MB/s"),.writeRate("52.33 MB/s"),.cleanup(2)])
         print("PASS: read-only diagnostic status and event parsing")
+        let session = BackupDiagnostics.Status("""
+        { Running = 1; BackupPhase = PreparingSourceVolumes; DestinationMountPoint = "/Volumes/Test";
+          DateOfStateChange = "2026-12-16 07:46:25 +0000"; }
+        """)!
+        let first = "2026-12-12-101010.interrupted"
+        let second = "2026-12-13-101010.interrupted"
+        let prefix = "Found incomplete backups ready for deletion: "
+        let inventory = prefix + "(\n  (\(first)), (\(first)), (\(second)), (2026-12-10-012345.previous)\n)"
+        let deletion = "Deleted incomplete backup '/Volumes/Test/"
+        func record(_ message: String, _ time: String = "16:46:56", pid: Int = 1) throws -> Data {
+            var data = try JSONSerialization.data(withJSONObject: [
+                "eventMessage": message, "processID": pid, "timestamp": "2026-12-16 \(time).123456+0900"
+            ])
+            data.append(10)
+            return data
+        }
+        func summary(_ data: Data) -> BackupDiagnostics.CleanupProgress? {
+            BackupDiagnostics.progress(data, for: session)
+        }
+        let one = deletion + first + "'"
+        let two = deletion + second + "'"
+        var logData = try record(inventory, "16:45:00") + record(one)
+        precondition(summary(logData) == nil)
+        logData += try record(inventory)
+        logData += try record("Deleted incomplete backup '/Volumes/Other/" + first + "'")
+        logData += try record(one, pid: 2)
+        logData += try record(deletion + "2026-11-30-141401.interrupted'")
+        logData += try record("FULLFSYNC succeeded for '/Volumes/Test/" + first + "'")
+        precondition(summary(logData)?.completed == 0 && summary(logData)?.total == 2)
+        logData += try record(one, "20:01:00")
+        let partialCleanup = summary(logData)!
+        precondition(partialCleanup.fraction == 0.5 && partialCleanup.remaining == 1 && partialCleanup.lastCompletion != nil)
+        logData += try record(one, "20:02:00")
+        precondition(summary(logData)?.lastCompletion == partialCleanup.lastCompletion)
+        logData += try record(two, "20:03:00")
+        precondition(summary(logData)?.fraction == 1 && summary(logData)?.remaining == 0)
+        precondition(BackupDiagnostics.progress(logData, for: BackupDiagnostics.Status("{ Running = 0; }")!) == nil)
+        let truncated = try record(prefix + "(" + first, "20:04:00")
+        let redacted = try record(prefix + "(<private>)", "20:04:00")
+        precondition(summary(logData + truncated) == nil && summary(logData + redacted) == nil)
+        print("PASS: current cleanup scope, unique completions, missing evidence and long preparation")
         if CommandLine.arguments.contains("--diagnose") {
             let result = BackupDiagnostics.read()
+            print("Cleanup", result.cleanup as Any)
             print("Diagnostic status", result.status?.phase ?? "unknown", result.status?.changed as Any)
             for event in result.events ?? [] { print(event.time, event.finding) }
         }

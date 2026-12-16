@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Show interrupted backup cleanup progress during preparation in Japanese, English and Simplified Chinese. Match unique completions to the current destination and inventory, including preparation periods longer than three hours.
+
 ## v2.0.0-rc.1 (2026-12-16)
 
 ### TimeMachineSift 2.0.0 build 7

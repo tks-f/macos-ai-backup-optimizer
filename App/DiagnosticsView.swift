@@ -29,6 +29,45 @@ struct DiagnosticsView: View {
         }
     }
 
+    private func cleanupCard(_ progress: BackupDiagnostics.CleanupProgress?) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label(t("中断データの整理", "Interrupted backup cleanup", "清理中断的备份"),
+                          systemImage: "clock.arrow.circlepath").font(.headline)
+                    Spacer()
+                    if let progress {
+                        Text(progress.fraction, format: .percent.precision(.fractionLength(1)))
+                            .font(.title2.bold()).monospacedDigit()
+                    }
+                }
+                if let progress {
+                    ProgressView(value: progress.fraction)
+                        .accessibilityLabel(t("整理の進捗率", "Cleanup progress", "清理进度"))
+                    HStack {
+                        Text(t("整理済み \(progress.completed) / \(progress.total) 件",
+                               "Completed \(progress.completed) of \(progress.total)",
+                               "已清理 \(progress.completed) / \(progress.total) 项"))
+                        Spacer()
+                        Text(t("残り \(progress.remaining) 件", "\(progress.remaining) remaining", "剩余 \(progress.remaining) 项"))
+                    }.monospacedDigit()
+                    if let last = progress.lastCompletion {
+                        LabeledContent(t("直近の整理完了", "Last item completed", "最近清理完成时间"),
+                                       value: last.formatted(date: .abbreviated, time: .standard))
+                    }
+                    Text(t("今回の準備中に記録された整理件数の割合です。バックアップ全体の進捗や残り時間とは異なります。",
+                           "Based on logged item counts during preparation. This does not measure overall backup progress or time remaining.",
+                           "按本次准备阶段日志中的清理项数计算，不代表整体备份进度或剩余时间。"))
+                        .font(.callout).foregroundStyle(.secondary)
+                } else {
+                    Text(t("今回の整理件数を確認できません。整理が不要な場合や記録が不足している場合があります。",
+                           "Cleanup counts unavailable. Cleanup may not be needed or logs may be incomplete.",
+                           "无法确认本次清理项数。可能无需清理或日志不完整。")).foregroundStyle(.secondary)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -44,9 +83,9 @@ struct DiagnosticsView: View {
                     Spacer()
                     if let result { Text(result.checked, style: .time).foregroundStyle(.secondary) }
                 }
-                Text(t("このMacのTime Machineの状態と直近3時間の記録を読み取ります。過去の処理や他の保存先の記録も含みます。",
-                       "Reads Time Machine status and three hours of events on this Mac. Earlier sessions and other destinations may appear.",
-                       "读取本机时间机器状态及最近三小时的记录，包括以往任务和其他目标。")).foregroundStyle(.secondary)
+                Text(t("診断実行で表示を更新します。直近3時間の記録を読み取り、準備が長引いた場合は準備開始までさかのぼります。",
+                       "Run diagnostics to refresh. Reads the last three hours of events, extending back to the start of preparation if necessary.",
+                       "运行诊断以刷新。读取最近三小时的记录，必要时追溯至本次准备开始。")).foregroundStyle(.secondary)
                 if let result {
                     GroupBox {
                         VStack(alignment: .leading, spacing: 8) {
@@ -56,7 +95,7 @@ struct DiagnosticsView: View {
                                     if let percent = status.percent {
                                         ProgressView(value: percent, total: 100)
                                         Text(percent / 100, format: .percent.precision(.fractionLength(1)))
-                                    } else { Text(t("進捗率は未算出です。", "Progress unavailable.", "进度尚未计算。")) }
+                                    } else { Text(t("バックアップ全体の進捗率は未算出です。", "Overall backup progress unavailable.", "尚未计算整体备份进度。")) }
                                     if let changed = status.changed {
                                         LabeledContent(t("状態変更時刻", "Status changed", "状态变化时间"),
                                                        value: changed.formatted(date: .abbreviated, time: .standard))
@@ -65,7 +104,8 @@ struct DiagnosticsView: View {
                             } else { Text(t("状態を取得できません。", "Status unavailable.", "无法读取状态。")) }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
                     }
-                    Text(t("確認できた記録", "Recent evidence", "最近记录")).font(.headline)
+                    if result.status?.preparing == true { cleanupCard(result.cleanup) }
+                    Text(t("確認できた記録（他の処理・保存先を含む）", "Recent events across sessions and destinations", "最近记录（含其他任务和目标）")).font(.headline)
                     if let events = result.events, !events.isEmpty {
                         ForEach(events) { event in
                             HStack(alignment: .top, spacing: 16) {

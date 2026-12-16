@@ -23,7 +23,7 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           /bin/bash build-app.sh
-          test "$(plutil -extract CFBundleVersion raw .build/TimeMachineSift.app/Contents/Info.plist)" = 7
+          test "$(plutil -extract CFBundleVersion raw .build/TimeMachineSift.app/Contents/Info.plist)" = 8
       - name: Test exclusion and cleanup decisions with mocks
         run: |
           xcrun swiftc App/Engine.swift App/ExclusionPolicy.swift App/Changes.swift App/Diagnostics.swift App/HelperProtocol.swift App/HelperClient.swift tests/AppTests.swift -o .build/AppTests
