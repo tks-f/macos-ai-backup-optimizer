@@ -1,5 +1,5 @@
 #!/bin/bash
-# Time Machine Optimizer | derived from timemachine-exclusions-v3.sh
+# TimeMachineSift | derived from timemachine-exclusions-v3.sh
 # Default: conservative. Use --full to opt into broader exclusions.
 shopt -s nullglob
 export LC_ALL=C
@@ -12,6 +12,7 @@ Usage: bash timemachine-exclusions.sh [preview|apply] [--full]
   preview  Inspect only (default).
   apply    Register and verify exclusions; may prompt for sudo.
   --full   Also exclude conversations, state, worktrees and Cursor extensions.
+           Includes all of ~/.claude/projects, including project memory.
            May lose uncommitted work and local session/extension data on restore.
   --help   Show this help.
 Environment: WORKTREE_SCAN_ROOT (full profile only; default: $HOME/Development).
@@ -104,15 +105,10 @@ if [ "$PROFILE" = full ]; then
   echo '[WARNING] Full profile: conversation history, local state, extensions and worktrees will not be backed up.'
   echo '[WARNING] Commit and push important changes and save untracked files separately.'
 
-  # Project memory is neither an automatic candidate nor a protection check.
+  echo '[WARNING] The entire ~/.claude/projects folder includes project memory and conversations.'
   add_paths "$HOME/.claude" \
-    shell-snapshots session-env sessions tasks todos history.jsonl \
+    projects shell-snapshots session-env sessions tasks todos history.jsonl \
     stats-cache.json paste-cache image-cache usage-data
-  paths+=(
-    "$HOME/.claude/projects/"*/*.jsonl
-    "$HOME/.claude/projects/"*/*.jsonl.superseded-*
-    "$HOME/.claude/projects/"*/*/subagents
-  )
 
   # Codex: known state/log databases only; preserve memory and unknown DBs.
   add_paths "$HOME/.codex" \

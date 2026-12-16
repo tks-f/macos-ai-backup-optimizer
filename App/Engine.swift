@@ -1,6 +1,28 @@
 import Foundation
 import Darwin
 
+// Best-effort signal only. Never read the file or change exclusions to probe access.
+enum DiskAccess {
+    case readable, denied, unknown
+
+    static func check() -> Self {
+        let fd = open("/Library/Preferences/com.apple.TimeMachine.plist", O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return fromError(errno) }
+        close(fd)
+        return .readable
+    }
+
+    static func fromError(_ code: Int32) -> Self {
+        code == EPERM || code == EACCES ? .denied : .unknown
+    }
+
+    static func isPermissionError(_ detail: String) -> Bool {
+        ["Full Disk Access", "フルディスクアクセス", "完全磁盘访问权限"].contains {
+            detail.localizedCaseInsensitiveContains($0)
+        }
+    }
+}
+
 enum PathState { case present, missing, unsafe }
 enum Suggestion { case build, package, cache, cloud, iCloud, downloads, logs }
 enum Cleanup: String, CaseIterable {
@@ -11,7 +33,7 @@ enum Cleanup: String, CaseIterable {
     }
 }
 enum Action { case add, folder, remove, prune }
-enum Failure: Error { case changed, unavailable, timedOut, authorization(String), verification, command(String, Int32), invalid(Int) }
+enum Failure: Error { case protectedTree, helper, helperAccess, changed, unavailable, timedOut, verification, command(String, Int32), invalid(Int) }
 
 func inspect(_ path: String) -> PathState {
     guard path.hasPrefix("/"), !path.hasPrefix("/Volumes/"),
@@ -32,6 +54,7 @@ func inspect(_ path: String) -> PathState {
 }
 
 struct Snapshot {
+    var full = false
     var fixed: Set<String> = []
     var states: [String: PathState] = [:]
     var candidates: Set<String> = []
@@ -52,7 +75,39 @@ struct Snapshot {
     var unsafe: Set<String> = []
     var pending: Set<String> = []
     var stale: Set<String> { fixed.filter { states[$0] == .missing } }
-    var canAdd: Bool { warnings.isEmpty && unsafe.isEmpty }
+    // Presentation only. A verified destination never makes the link writable.
+    var excludedLinks: [String: String] = [:]
+    var needsReview: Set<String> { unsafe.subtracting(excludedLinks.keys) }
+    var hasNoWarnings: Bool { warnings.isEmpty && needsReview.isEmpty }
+
+    mutating func checkCacheLink(home: String, query: (Set<String>) throws -> Set<String>) {
+        let path = home + "/Library/Application Support/Claude/Cache"
+        excludedLinks.removeValue(forKey: path)
+        guard unsafe.contains(path), !protected.contains(path), !blockedFolders.contains(path),
+              let link = FixedDirectoryLink(path), link.target == path + ".noindex",
+              (try? query([link.target])) == [link.target],
+              FixedDirectoryLink(path) == link else { return }
+        excludedLinks[path] = link.target
+    }
+
+    // The projects candidate exists only in Full. Allow consolidation even
+    // with unrelated warnings, but never select other items alongside it.
+    func canRegister(_ path: String, home: String = Engine.home) -> Bool {
+        guard pending.contains(path) else { return false }
+        let key = path.lowercased()
+        guard !unsafe.contains(where: {
+            let item = $0.lowercased()
+            return item == key || key.hasPrefix(item + "/") || item.hasPrefix(key + "/")
+        }) else { return false }
+        if warnings.isEmpty { return true }
+        guard path == home + "/.claude/projects", candidates.contains(path),
+              fixed.contains(where: { $0.hasPrefix(path + "/") }),
+              states[path] == .present, Engine.isDirectory(path) else { return false }
+        return !warnings.contains {
+            let item = $0.lowercased()
+            return item == key || key.hasPrefix(item + "/") || item.hasPrefix(key + "/")
+        } && !protected.contains { $0.lowercased().hasPrefix(key + "/") }
+    }
 
     func cleanup(_ mode: Cleanup, owned: Set<String>, home: String) -> Set<String> {
         guard mode == .automatic else { return [] }
@@ -61,16 +116,18 @@ struct Snapshot {
 }
 
 func commit(_ selected: Set<String>, action: Action, snapshot: Snapshot,
-            read: () throws -> Set<String>, change: ([String], Bool) throws -> Void) throws {
+            expected: Set<String>? = nil, read: () throws -> Set<String>, change: ([String], Bool) throws -> Void) throws {
     guard !selected.isEmpty else { throw Failure.changed }
     let before = try read()
+    if let expected, before != expected { throw Failure.changed }
     let adding = action == .add || action == .folder
+    if adding && ExclusionPolicy.outermost(selected) != selected { throw Failure.changed }
     switch action {
     case .folder:
         guard selected.isSubset(of: snapshot.availableFolders), selected.isDisjoint(with: before),
               selected.allSatisfy({ Engine.isDirectory($0) }) else { throw Failure.changed }
     case .add:
-        guard snapshot.canAdd, selected.isSubset(of: snapshot.pending),
+        guard selected.allSatisfy({ snapshot.canRegister($0) }),
               selected.isDisjoint(with: before) else { throw Failure.changed }
     case .remove, .prune:
         guard selected.isSubset(of: before.intersection(snapshot.fixed)) else { throw Failure.changed }
@@ -101,9 +158,7 @@ enum Engine {
         process.environment = env
         let pipe = Pipe()
         process.standardOutput = pipe
-        let authorizing = binary == "/usr/bin/osascript"
-        if authorizing { process.standardError = pipe }
-        else { process.standardError = FileHandle.nullDevice }
+        process.standardError = FileHandle.nullDevice
         try process.run()
         let deadline = timeout.map { DispatchTime.now() + $0 }
         let timer = DispatchWorkItem {
@@ -117,17 +172,13 @@ enum Engine {
             throw Failure.timedOut
         }
         if process.terminationStatus != 0 {
-            if authorizing {
-                let detail = String(decoding: data.prefix(1200), as: UTF8.self)
-                throw Failure.authorization(detail.trimmingCharacters(in: .whitespacesAndNewlines))
-            }
             throw Failure.command(binary, process.terminationStatus)
         }
         return data
     }
 
     static func fixed() throws -> Set<String> {
-        let data = try run("/usr/bin/defaults", ["export", "/Library/Preferences/com.apple.TimeMachine", "-"])
+        let data = try run("/usr/bin/defaults", ["export", "/Library/Preferences/com.apple.TimeMachine", "-"], timeout: 10)
         let plist = try PropertyListSerialization.propertyList(from: data, format: nil)
         guard let dict = plist as? [String: Any], !dict.isEmpty else { throw Failure.invalid(#line) }
         if dict["SkipPaths"] == nil { return [] }
@@ -265,15 +316,8 @@ enum Engine {
     }
 
     static func allowedFolder(_ path: String, home: String, protected: Set<String>) -> Bool {
-        guard path.hasPrefix(home + "/"), inspect(path) == .present, isDirectory(path) else { return false }
+        guard ExclusionPolicy.folderLocation(path, home: home) else { return false }
         let lower = path.lowercased()
-        let relative = "/" + lower.dropFirst(home.count + 1) + "/"
-        let reserved = ["/.claude/", "/.codex/", "/.cursor/", "/.gemini/", "/.grok/",
-                        "/.agents/", "/.git/", "/worktrees/", "/.worktrees/"]
-        guard !reserved.contains(where: { relative.contains($0) }),
-              relative != "/library/cloudstorage/", relative != "/library/mobile documents/",
-              relative != "/library/",
-              relative != "/library/application support/" else { return false }
         return !protected.contains { item in
             let key = item.lowercased()
             return lower == key || lower.hasPrefix(key + "/") || key.hasPrefix(lower + "/")
@@ -281,7 +325,7 @@ enum Engine {
     }
 
     static func scan(script: String, full: Bool, custom: Set<String> = []) throws -> Snapshot {
-        var result = Snapshot(fixed: try fixed())
+        var result = Snapshot(full: full, fixed: try fixed())
         let args = [script, "preview"] + (full ? ["--full"] : [])
         let data = try run("/bin/bash", args, inventory: true)
         guard let raw = String(data: data, encoding: .utf8), raw.last == "\0" else { throw Failure.invalid(#line) }
@@ -311,7 +355,8 @@ enum Engine {
         result.suggestions = suggestions(home: home)
         result.folders = Set(result.suggestions.keys).union(custom)
         result.blockedFolders = result.folders.filter {
-            !allowedFolder($0, home: home, protected: result.protected)
+            !allowedFolder($0, home: home, protected: result.protected) ||
+                (custom.contains($0) && !ExclusionPolicy.safeTree($0, deadline: .now() + 10))
         }
         for path in result.fixed.union(result.candidates).union(result.protected).union(result.folders) {
             result.states[path] = inspect(path)
@@ -319,7 +364,7 @@ enum Engine {
         result.protected = result.protected.filter { result.states[$0] != .missing }
         for path in result.candidates where result.states[path] != .missing {
             var parent = path.lowercased()
-            if result.states[path] == .unsafe || ancestors.contains(parent) || roots.contains(path) {
+            if !ExclusionPolicy.tool(path, home: home, full: full) || ancestors.contains(parent) || roots.contains(path) {
                 result.unsafe.insert(path)
             }
             while parent != "/" && !parent.isEmpty {
@@ -334,9 +379,93 @@ enum Engine {
             do { result.excluded.formUnion(try excluded([folder])) }
             catch { result.blockedFolders.insert(folder) }
         }
+        result.checkCacheLink(home: home, query: excluded)
         result.warnings = result.protected.filter { result.states[$0] == .unsafe || result.excluded.contains($0) }
         result.pending = result.candidates.intersection(check).subtracting(result.unsafe)
             .subtracting(result.excluded).subtracting(result.fixed)
         return result
+    }
+}
+
+// tmutil may rewrite an unrelated fixed link (Cache -> Cache.noindex).
+// Pin both objects for comparison only. Never resolve a path for a write.
+private struct FixedDirectoryLink: Equatable {
+    let target: String
+    let linkDevice, targetDevice: dev_t
+    let linkInode, targetInode: ino_t
+
+    init?(_ path: String) {
+        let directory = (path as NSString).deletingLastPathComponent
+        guard inspect(directory) == .present else { return nil }
+        var link = stat(), destination = stat()
+        guard lstat(path, &link) == 0, link.st_mode & S_IFMT == S_IFLNK,
+              let name = try? FileManager.default.destinationOfSymbolicLink(atPath: path),
+              !name.contains("/"), !name.isEmpty else { return nil }
+        target = directory + "/" + name
+        guard inspect(target) == .present, lstat(target, &destination) == 0,
+              destination.st_mode & S_IFMT == S_IFDIR else { return nil }
+        linkDevice = link.st_dev
+        linkInode = link.st_ino
+        targetDevice = destination.st_dev
+        targetInode = destination.st_ino
+    }
+}
+
+// Only the legacy Claude Code transcript and subagent registrations are redundant.
+// A missing child is still a fixed exclusion. Never include the parent itself.
+struct ProjectConsolidation: Identifiable {
+    var id: String { parent }
+    let parent: String
+    let children: Set<String>
+    let original: Set<String>
+    private let links: [String: FixedDirectoryLink]
+
+    static func isLegacy(_ path: String, parent: String) -> Bool {
+        let prefix = parent + "/"
+        guard path.hasPrefix(prefix) else { return false }
+        let parts = path.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false)
+        guard !parts.contains(where: { $0.isEmpty || $0 == ".." || $0 == "." }) else { return false }
+        if parts.count == 2 {
+            let file = String(parts[1])
+            return file.hasSuffix(".jsonl") || file.range(of: #"^.+\.jsonl\.superseded-.+$"#, options: .regularExpression) != nil
+        }
+        return parts.count == 3 && parts[2] == "subagents"
+    }
+
+    init?(snapshot: Snapshot, home: String = Engine.home) {
+        let root = home + "/.claude/projects"
+        guard snapshot.candidates.contains(root), snapshot.states[root] == .present,
+              Engine.isDirectory(root), !snapshot.unsafe.contains(root),
+              snapshot.fixed.contains(root) || snapshot.canRegister(root, home: home) else { return nil }
+        let matches = snapshot.fixed.filter { Self.isLegacy($0, parent: root) }
+        guard !matches.isEmpty, matches.allSatisfy({ snapshot.states[$0] == .present || snapshot.states[$0] == .missing }) else { return nil }
+        parent = root
+        children = matches
+        original = snapshot.fixed
+        var captured = [String: FixedDirectoryLink]()
+        for path in snapshot.fixed where snapshot.states[path] == .unsafe && path.hasPrefix(home + "/") {
+            guard !path.hasPrefix(root + "/"), let link = FixedDirectoryLink(path),
+                  link.target != root, !snapshot.fixed.contains(link.target) else { continue }
+            captured[path] = link
+        }
+        links = captured
+    }
+
+    private func matchesFixed(_ fixed: Set<String>, expected: Set<String>) -> Bool {
+        let missing = expected.subtracting(fixed)
+        var added = fixed.subtracting(expected)
+        guard missing.count == added.count,
+              links.allSatisfy({ FixedDirectoryLink($0.key) == $0.value }) else { return false }
+        for path in missing {
+            guard let link = links[path], added.remove(link.target) != nil else { return false }
+        }
+        return added.isEmpty
+    }
+
+    func verifyParent(fixed: Set<String>, excluded: Set<String>, removed: Set<String>) throws {
+        guard removed.isSubset(of: children),
+              matchesFixed(fixed, expected: original.union([parent]).subtracting(removed)),
+              inspect(parent) == .present, Engine.isDirectory(parent),
+              excluded.contains(parent) else { throw Failure.verification }
     }
 }

@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -15,12 +15,16 @@ jobs:
       - name: Check Bash syntax
         run: |
           /bin/bash -n timemachine-exclusions.sh
+          /bin/bash -n build-app.sh
           /bin/bash -n tests/smoke.sh
       - name: Run mock smoke tests
         run: /bin/bash tests/smoke.sh
       - name: Build and verify the Mac app
-        run: /bin/bash build-app.sh
+        run: |
+          test "$(uname -m)" = arm64
+          /bin/bash build-app.sh
+          test "$(plutil -extract CFBundleVersion raw .build/TimeMachineSift.app/Contents/Info.plist)" = 7
       - name: Test exclusion and cleanup decisions with mocks
         run: |
-          xcrun swiftc App/Engine.swift App/Changes.swift tests/AppTests.swift -o .build/AppTests
+          xcrun swiftc App/Engine.swift App/ExclusionPolicy.swift App/Changes.swift App/Diagnostics.swift App/HelperProtocol.swift App/HelperClient.swift tests/AppTests.swift -o .build/AppTests
           .build/AppTests

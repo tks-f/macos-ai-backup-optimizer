@@ -1,10 +1,22 @@
-# Time Machine Optimizer
+# TimeMachineSift
 
 [日本語](README.ja.md)
 
 Review and optimize Time Machine backups on macOS. Inspect fixed exclusions, find paths that have disappeared, and choose which caches and logs to exclude while protecting known settings and AI memory.
 
-## Mac app (v2 preview)
+## Mac app (v2.0.0-rc.1, build 7)
+
+**Apple Silicon only, macOS 27.2.1 or later.** Download the ZIP from the [prerelease](https://github.com/tks-f/macos-time-machine-optimizer/releases/tag/v2.0.0-rc.1), verify it against SHA256SUMS, unzip and move the app to Applications. Before updating, unregister the old helper in Settings and quit the old app. Register the new helper after installation. NAS backup and restore have not been verified with build 7.
+
+Local preview builds are read-only. Changing exclusions requires a notarized Developer ID Application build. See [signing and verification](docs/helper.md).
+
+- Register the helper under Settings → Privileged helper. Approve it in Login Items if requested. The app never collects administrator passwords. Full Disk Access is separate from service approval.
+- The helper only changes fixed exclusions for the active console user within a home under /Users. Unregister it in Settings before updating or removing the app.
+- In Full, Developer tools → Consolidate Claude Code exclusions verifies the parent registration and effective coverage before removing the listed child entries in batches of up to 100. Review the rescan after any interruption.
+
+Settings → Language offers English, Simplified Chinese and Japanese. The choice persists across launches.
+
+Replay the first-run tutorial from Settings. At startup and before changes, the app checks whether it can open Time Machine preferences read-only. This is an estimate of access. If denied, use Full Disk Access Settings to open System Settings. To grant access, enable TimeMachineSift or add it with + if missing. Restart the app, review your selection and retry.
 
 Open an app in Overview to review detected browser, messaging or media caches and sync folders. Removing a fixed exclusion affects only that path's registration. If an inherited or system exclusion still applies, the folder list shows “Excluded by another rule”.
 
@@ -12,16 +24,30 @@ Review Downloads for irreplaceable files before excluding it. The app suggests i
 
 Startup scans known locations for build products, package and app caches, diagnostic logs and cloud folders. **Exclude folders** prioritizes eligible suggestions, explains tradeoffs, and leaves selections empty.
 
-Both interfaces leave Claude Code project memory (`~/.claude/projects/*/memory`) out of protection checks and automatic exclusion candidates. Its existing backup policy applies.
+Standard leaves `~/.claude/projects` out of the exclusion candidates. Full lists the entire folder as one candidate. Excluding it covers conversations, subagent records, project memory and future files. Existing individual exclusions remain in place.
 
-Build on macOS 14 or later with Xcode 16 or later using `/bin/bash build-app.sh`. Open `.build/Time Machine Optimizer.app` in Finder. The local build is ad hoc signed. The v1.0.0 release contains the CLI.
+Build on Apple Silicon with macOS 27.2.1 or later (tested with Swift 6.4.4) using `/bin/bash build-app.sh`. Open `.build/TimeMachineSift.app` in Finder. The local build is ad hoc signed. The v1.0.0 release contains the CLI.
 
 - Open **Overview** to inspect counts and measure the disk usage of excluded candidates in the selected profile. This estimates current disk usage. Actual backup savings vary.
 - **Exclude folders** discovers local provider directories under `~/Library/CloudStorage`, including Google Drive, Dropbox and OneDrive. Add multiple home folders or select all eligible rows in the current filter. Check sync and review local-only data first. Exclusions apply to the entire subtree. The app cannot check sync completion. Known protected paths, tool homes and symlinks are blocked.
 - **Fixed exclusions** lists paths from Time Machine’s `SkipPaths` preference. **Cleanup** shows missing entries across that list, including entries outside the current profile. A missing candidate alone does not imply an existing exclusion.
 - Cleanup defaults to **Review and remove**. Select missing entries and confirm their removal. **Automatic** persists across launches and removes missing fixed paths recorded through Developer tools under your home on subsequent scans. A manually recreated exclusion at the same path can match that record.
 - Unavailable volumes under `/Volumes`, symlinks and access errors are excluded from cleanup. Removing an exclusion may make future data at that location eligible for backup. No user files are deleted.
-- Changes may prompt for administrator authorization. After an interruption, review the refreshed list for partial changes. The app uses the bundled Bash inventory, reads effective status with `tmutil`, and verifies fixed-path changes. Real changes and backup restoration have not been tested with the app.
+- Changes may prompt for administrator authorization. After an interruption, review the refreshed list for partial changes. The app uses the bundled Bash inventory, reads effective status with `tmutil`, and verifies fixed-path changes. Build 2 added and removed a disposable folder on a Mac. The original fixed list was verified afterward. A license file was recovered separately using Finder from a local Time Machine snapshot and compared byte for byte. Build 3 passed a post-reboot registration and removal test. Build 5 registered an empty test folder and restored the original fixed exclusions using Undo. Separately, Finder restored a public license file from an existing NAS backup to a new folder. Its contents and SHA-256 matched the local file. This verifies single-file recovery from that backup only.
+
+### Recommendations, disk usage and history (build 5)
+
+- Select recommended targets in the filtered list to review regenerable caches and build products. Review optional cloud folders and logs individually. Use caution with Downloads and custom folders.
+- Measure visible or selected items on demand. Selection totals count nested paths once. Local disk usage can differ from actual backup savings.
+- History keeps up to 50 changes in local user preferences, including affected paths, times and operations. It starts with changes made in this version.
+- Confirm Undo for the latest registration or removal. Changed fixed exclusions, replaced destinations or failed safety checks stop the operation. Choose Full before restoring a Full-only exclusion. Cleanup, consolidation and incomplete changes cannot be undone. Undo changes exclusions only and cannot restore files or past backups.
+
+### Build 3 safeguards
+
+- Selecting a parent and its children adds only the parent. Existing registrations are preserved.
+- Folder additions are checked for nested Git metadata, AI settings and worktree markers. An incomplete check blocks the addition. Large cloud folders can take time to inspect.
+- An unsafe candidate no longer blocks unrelated safe candidates. Review protected-path warnings separately.
+- Claude Code consolidation also recognizes legacy `*.jsonl.superseded-*` entries. After an interruption, check the reported counts and refreshed list before retrying.
 
 ## Command-line requirements
 
